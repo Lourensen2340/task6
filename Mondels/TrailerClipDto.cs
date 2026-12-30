@@ -8,5 +8,6 @@
     double ZoomEnd,
     double PlaybackRate,
     int ColorPreset,
-    int Transition);
+    int Transition,
+    string? SourceUrl = null);
 }

@@ -1,10 +1,15 @@
 ﻿using Bogus;
+using Microsoft.EntityFrameworkCore;
+using task6.Data;
 using task6.Mondels;
 
 namespace task6.Generation;
 
-public sealed class MovieGenerator(LocaleCatalog catalog)
+public sealed class MovieGenerator(LocaleCatalog catalog, TrailerDbContext dbContext)
 {
+    private IReadOnlyList<MediaFile>? _trailerClips;
+    private IReadOnlyList<MediaFile>? _audioTracks;
+
     public MovieDto Generate(
         ulong seed,
         string locale,
@@ -32,7 +37,16 @@ public sealed class MovieGenerator(LocaleCatalog catalog)
                         ? $" {dataset.TitleSuffixes[coreRng.NextInt(0, dataset.TitleSuffixes.Length)]}"
                         : string.Empty);
 
-        var trailer = BuildTrailerRecipe(seed, locale, page, index, title, actors[0], dataset);
+        var trailer = BuildTrailerRecipe(
+            seed,
+            locale,
+            page,
+            index,
+            title,
+            actors[0],
+            dataset,
+            GetTrailerClips(),
+            GetAudioTracks());
         var likesRng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, "likes"));
         var likesCount = ProbabilisticCounter.SampleAverage(likesAvg, likesRng);
         var reviewsCountRng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, "reviews-count"));
@@ -64,32 +78,94 @@ public sealed class MovieGenerator(LocaleCatalog catalog)
         int index,
         string title,
         string leadActor,
-        LocaleDataset dataset)
+        LocaleDataset dataset,
+        IReadOnlyList<MediaFile> availableClips,
+        IReadOnlyList<MediaFile> availableAudioTracks)
     {
         var rng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, "trailer"));
         var clips = new TrailerClipDto[rng.NextInt(2, 4)];
 
         for (var clipIndex = 0; clipIndex < clips.Length; clipIndex++)
         {
+            var asset = availableClips.Count == 0
+                ? null
+                : availableClips[rng.NextInt(0, availableClips.Count)];
+            var clipId = asset?.Id ?? $"clip_{rng.NextInt(1, 501):D3}";
             clips[clipIndex] = new TrailerClipDto(
-                ClipId: $"clip_{rng.NextInt(1, 501):D3}",
+                ClipId: clipId,
                 StartSec: Math.Round(rng.NextDouble() * 4.0, 2),
                 DurationSec: Math.Round(1.8 + rng.NextDouble() * 1.4, 2),
                 ZoomStart: Math.Round(1.0 + rng.NextDouble() * 0.15, 2),
                 ZoomEnd: Math.Round(1.15 + rng.NextDouble() * 0.25, 2),
                 PlaybackRate: Math.Round(0.85 + rng.NextDouble() * 0.35, 2),
                 ColorPreset: rng.NextInt(0, 6),
-                Transition: rng.NextInt(0, 4));
+                Transition: rng.NextInt(0, 4),
+                SourceUrl: asset?.Url);
         }
 
         var promo = dataset.PromoLines[rng.NextInt(0, dataset.PromoLines.Length)];
+        var audioTrack = availableAudioTracks.Count == 0
+            ? null
+            : availableAudioTracks[rng.NextInt(0, availableAudioTracks.Count)];
         return new TrailerRecipeDto(
             DurationSec: 7,
             Title: title,
             Subtitle: $"{promo} • {leadActor.ToUpperInvariant()}",
             FreezeFrameSeed: SeedDerivation.Derive(seed, locale, page, index, "freeze").ToString(),
-            AudioTrackId: $"audio_{rng.NextInt(1, 21):D2}",
+            AudioTrackId: audioTrack?.Id ?? $"audio_{rng.NextInt(1, 21):D2}",
             TitleAnimation: rng.NextInt(0, 4),
-            Clips: clips);
+            Clips: clips,
+            AudioSourceUrl: audioTrack?.Url);
     }
+
+    private IReadOnlyList<MediaFile> GetTrailerClips() => _trailerClips ??= dbContext.TrailerClips
+        .AsNoTracking()
+        .Where(item => item.IsActive)
+        .OrderBy(item => item.ClipId)
+        .Select(item => new { item.ClipId, item.StoragePath })
+        .ToList()
+        .Select(item => TryCreateMediaFile(item.ClipId, item.StoragePath))
+        .Where(item => item is not null)
+        .Select(item => item!)
+        .ToArray();
+
+    private IReadOnlyList<MediaFile> GetAudioTracks() => _audioTracks ??= dbContext.AudioTracks
+        .AsNoTracking()
+        .Where(item => item.IsActive)
+        .OrderBy(item => item.TrackId)
+        .Select(item => new { item.TrackId, item.StoragePath })
+        .ToList()
+        .Select(item => TryCreateMediaFile(item.TrackId, item.StoragePath))
+        .Where(item => item is not null)
+        .Select(item => item!)
+        .ToArray();
+
+    private static MediaFile? TryCreateMediaFile(string id, string storagePath)
+    {
+        if (Uri.TryCreate(storagePath, UriKind.Absolute, out var uri))
+        {
+            return uri.Scheme is "http" or "https" ? new MediaFile(id, uri.ToString()) : null;
+        }
+
+        var path = storagePath.Trim().Replace('\\', '/');
+        if (path.Contains(':', StringComparison.Ordinal)
+            || path.Split('/').Any(segment => segment is ".." or "."))
+        {
+            return null;
+        }
+
+        if (path.StartsWith("wwwroot/", StringComparison.OrdinalIgnoreCase))
+        {
+            path = path["wwwroot/".Length..];
+        }
+        else if (path.StartsWith("./", StringComparison.Ordinal))
+        {
+            path = path[2..];
+        }
+
+        path = path.TrimStart('/');
+        return string.IsNullOrWhiteSpace(path) ? null : new MediaFile(id, $"/{path}");
+    }
+
+    private sealed record MediaFile(string Id, string Url);
 }

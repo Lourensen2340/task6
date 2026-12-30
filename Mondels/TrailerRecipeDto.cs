@@ -7,5 +7,6 @@
      string FreezeFrameSeed,
      string AudioTrackId,
      int TitleAnimation,
-     TrailerClipDto[] Clips);
+     TrailerClipDto[] Clips,
+     string? AudioSourceUrl = null);
 }

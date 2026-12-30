@@ -1,10 +1,82 @@
 ﻿@page
 @model IndexModel
+@using System.Text.Json
 @{
-    ViewData["Title"] = "Home page";
+    ViewData["Title"] = "Movie studio";
 }
 
-<div class="text-center">
-    <h1 class="display-4">Welcome</h1>
-    <p>Learn about <a href="https://learn.microsoft.com/aspnet/core">building Web apps with ASP.NET Core</a>.</p>
+<div class="studio-shell">
+    <header class="studio-heading">
+        <div>
+            <p class="eyebrow">SEED-DRIVEN CINEMA</p>
+            <h1>Movie generator</h1>
+            <p class="studio-intro">Explore an endless catalogue of original films and trailer recipes.</p>
+        </div>
+        <div class="live-badge"><span></span> SERVER GENERATED</div>
+    </header>
+
+    <form id="generator-controls" class="control-bar" autocomplete="off">
+        <label class="control-field locale-field">
+            <span>Language / region</span>
+            <select id="locale" class="form-select" @(Model.Locales.Count == 0 ? "disabled" : null)>
+                @foreach (var locale in Model.Locales)
+                {
+                    <option value="@locale" selected="@(locale == Model.SelectedLocale)">@locale</option>
+                }
+            </select>
+        </label>
+        <label class="control-field seed-field">
+            <span>Seed <small>repeatable</small></span>
+            <input id="seed" class="form-control" type="text" inputmode="text" value="@Model.Seed" aria-label="Generation seed" />
+        </label>
+        <button id="random-seed" class="icon-button" type="button" title="Generate a random seed" aria-label="Generate a random seed">↻</button>
+        <label class="control-field average-field">
+            <span>Likes / film</span>
+            <input id="likes-average" class="form-control" type="number" min="0" max="10" step="0.1" value="@Model.LikesAverage.ToString(System.Globalization.CultureInfo.InvariantCulture)" />
+        </label>
+        <label class="control-field average-field">
+            <span>Reviews / film</span>
+            <input id="reviews-average" class="form-control" type="number" min="0" max="10" step="0.1" value="@Model.ReviewsAverage.ToString(System.Globalization.CultureInfo.InvariantCulture)" />
+        </label>
+        <button class="generate-button" type="submit" @(Model.Locales.Count == 0 ? "disabled" : null)><span>↗</span> Generate</button>
+    </form>
+
+    <div class="workspace-toolbar">
+        <div class="result-heading">
+            <span class="section-mark">01</span>
+            <div><h2>Your collection</h2><p id="result-summary" aria-live="polite">Ready when you are</p></div>
+        </div>
+        <div class="view-switch" role="group" aria-label="Display mode">
+            <button type="button" class="view-button active" data-view="table" aria-pressed="true"><span>▤</span> Table</button>
+            <button type="button" class="view-button" data-view="gallery" aria-pressed="false"><span>▦</span> Gallery</button>
+        </div>
+    </div>
+
+    @if (Model.SetupMessage is not null)
+    {
+        <div class="setup-notice" role="status">@Model.SetupMessage</div>
+    }
+    <div id="status-message" class="status-message" role="status" aria-live="polite"></div>
+
+    <section id="table-view" class="table-panel" aria-label="Movies table">
+        <div class="table-scroll">
+            <table class="movie-table">
+                <thead><tr><th class="index-column">#</th><th>Title</th><th>Cast</th><th>Year</th><th>Genre</th><th class="details-column">Details</th></tr></thead>
+                <tbody id="movie-rows"></tbody>
+            </table>
+        </div>
+        <nav class="pagination" aria-label="Movie pages">
+            <span id="page-label">Page 1</span>
+            <div><button id="previous-page" class="page-button" type="button" disabled>← Previous</button><button id="next-page" class="page-button page-next" type="button">Next page →</button></div>
+        </nav>
+    </section>
+
+    <section id="gallery-view" class="gallery-panel" aria-label="Movies gallery" hidden>
+        <div id="movie-gallery" class="movie-gallery"></div>
+        <div id="gallery-sentinel" class="gallery-sentinel"><span class="loading-dot"></span> Scroll for more films</div>
+    </section>
 </div>
+
+<script id="initial-movie-page" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.InitialPage))</script>
+<div id="movies-endpoint" data-url="@Url.Page("/Index", "Movies")" hidden></div>
+<script src="~/js/site.js" asp-append-version="true"></script>

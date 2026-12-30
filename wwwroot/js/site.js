@@ -46,6 +46,13 @@
         const trailer = movie.trailer;
         const preview = makeElement('div', 'trailer-preview');
         const stage = makeElement('div', 'trailer-stage');
+
+        const canvas = document.createElement('canvas');
+        canvas.className = 'trailer-canvas';
+        canvas.width = 800;
+        canvas.height = 450;
+        stage.append(canvas);
+
         const mediaClips = trailer.clips.filter(clip => clip.sourceUrl);
         const video = mediaClips.length ? document.createElement('video') : null;
         if (video) {
@@ -55,6 +62,7 @@
             video.setAttribute('aria-label', `Trailer footage for ${trailer.title}`);
             stage.append(video);
         }
+
         stage.append(makeElement('span', 'trailer-kicker', 'Trailer recipe · 07 sec'));
         stage.append(makeElement('h3', 'trailer-title', trailer.title));
         stage.append(makeElement('p', 'trailer-subtitle', trailer.subtitle));
@@ -64,6 +72,51 @@
         });
         stage.append(shots);
 
+        const context = canvas.getContext('2d');
+        let animationFrame = 0;
+        let animationStart = null;
+        const seed = [...trailer.freezeFrameSeed].reduce((value, character) => (value * 33 + character.charCodeAt(0)) >>> 0, 17);
+        const drawFrame = timestamp => {
+            if (!context) return;
+            if (animationStart === null) animationStart = timestamp;
+            const elapsed = timestamp - animationStart;
+            const width = canvas.width;
+            const height = canvas.height;
+            const time = elapsed * 0.001;
+            const hue = seed % 360;
+            const gradient = context.createLinearGradient(0, 0, width, height);
+            gradient.addColorStop(0, `hsl(${hue} 18% 10%)`);
+            gradient.addColorStop(.55, `hsl(${(hue + 42) % 360} 20% 18%)`);
+            gradient.addColorStop(1, `hsl(${(hue + 95) % 360} 16% 8%)`);
+            context.fillStyle = gradient;
+            context.fillRect(0, 0, width, height);
+
+            for (let line = 0; line < 9; line++) {
+                const offset = ((line * 83 + time * (32 + line * 3)) % (width + 180)) - 90;
+                context.save();
+                context.translate(offset, height * (.18 + line * .065));
+                context.rotate(-.32 + line * .08 + Math.sin(time + line) * .05);
+                context.strokeStyle = `hsla(${(hue + line * 13) % 360} 55% 72% / ${.12 + line * .018})`;
+                context.lineWidth = 1 + (line % 3);
+                context.beginPath();
+                context.moveTo(-180, 0);
+                context.bezierCurveTo(80, -90, 300, 90, 980, 0);
+                context.stroke();
+                context.restore();
+            }
+
+            const pulse = 70 + Math.sin(time * 2.2) * 18;
+            context.strokeStyle = `hsla(${(hue + 90) % 360} 70% 78% / .35)`;
+            context.lineWidth = 2;
+            context.beginPath();
+            context.arc(width - 120, 100, pulse, 0, Math.PI * 2);
+            context.stroke();
+
+            if (elapsed <= trailer.durationSec * 1000) {
+                animationFrame = requestAnimationFrame(drawFrame);
+            }
+        };
+
         const actions = makeElement('div', 'trailer-actions');
         const play = makeElement('button', 'play-button', '▶ Play preview');
         play.type = 'button';
@@ -71,9 +124,15 @@
             stage.classList.remove('is-playing');
             void stage.offsetWidth;
             stage.classList.add('is-playing');
+            cancelAnimationFrame(animationFrame);
+            animationStart = null;
+            animationFrame = requestAnimationFrame(drawFrame);
 
             if (!video) {
-                window.setTimeout(() => stage.classList.remove('is-playing'), trailer.durationSec * 1000);
+                window.setTimeout(() => {
+                    cancelAnimationFrame(animationFrame);
+                    stage.classList.remove('is-playing');
+                }, trailer.durationSec * 1000);
                 return;
             }
 
@@ -132,6 +191,7 @@
         });
         actions.append(play, makeElement('span', '', `${trailer.clips.length} generated shots · ${trailer.audioTrackId}`));
         preview.append(stage, actions);
+        drawFrame(0);
         return preview;
     }
 

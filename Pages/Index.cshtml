@@ -77,6 +77,6 @@
     </section>
 </div>
 
-<script id="initial-movie-page" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.InitialPage))</script>
+<script id="initial-movie-page" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.InitialPage, JsonSerializerOptions.Web))</script>
 <div id="movies-endpoint" data-url="@Url.Page("/Index", "Movies")" hidden></div>
 <script src="~/js/site.js" asp-append-version="true"></script>

@@ -1,11 +1,19 @@
-﻿using task6.Generation;
+﻿using Bogus;
+using task6.Mondels;
+
+namespace task6.Generation;
 
 public sealed class MovieGenerator(LocaleCatalog catalog)
 {
-    
+    public MovieDto Generate(
+        ulong seed,
+        string locale,
+        int page,
+        int index,
+        double likesAvg,
+        double reviewsAvg)
+    {
         var dataset = catalog.GetOrDefault(locale);
-
-        // 1. Ядро фильма (не зависит от likesAvg и reviewsAvg)
         var coreRng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, "core"));
         var faker = new Faker(dataset.FakerLocale)
         {
@@ -24,55 +32,54 @@ public sealed class MovieGenerator(LocaleCatalog catalog)
                         ? $" {dataset.TitleSuffixes[coreRng.NextInt(0, dataset.TitleSuffixes.Length)]}"
                         : string.Empty);
 
-        var trailer = BuildTrailerRecipe(seed, locale, page, index, title, genre, actors.First(), dataset);
-
-        // 2. Лайки (изолированный поток)
+        var trailer = BuildTrailerRecipe(seed, locale, page, index, title, actors[0], dataset);
         var likesRng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, "likes"));
         var likesCount = ProbabilisticCounter.SampleAverage(likesAvg, likesRng);
-
-        // 3. Отзывы (изолированный поток)
         var reviewsCountRng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, "reviews-count"));
         var reviewsCount = ProbabilisticCounter.SampleAverage(reviewsAvg, reviewsCountRng);
-
         var reviews = new ReviewDto[reviewsCount];
-        for (var r = 0; r < reviewsCount; r++)
+
+        for (var reviewIndex = 0; reviewIndex < reviewsCount; reviewIndex++)
         {
-            var revRng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, $"review:{r}"));
-            var revFaker = new Faker(dataset.FakerLocale)
+            var reviewRng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, $"review:{reviewIndex}"));
+            var reviewFaker = new Faker(dataset.FakerLocale)
             {
-                Random = new Randomizer(revRng.NextInt(1, int.MaxValue))
+                Random = new Randomizer(reviewRng.NextInt(1, int.MaxValue))
             };
-            var template = dataset.ReviewTemplates[revRng.NextInt(0, dataset.ReviewTemplates.Length)];
+            var template = dataset.ReviewTemplates[reviewRng.NextInt(0, dataset.ReviewTemplates.Length)];
             var text = template
-                .Replace("{actor}", actors[revRng.NextInt(0, actors.Length)])
+                .Replace("{actor}", actors[reviewRng.NextInt(0, actors.Length)])
                 .Replace("{genre}", genre.ToLowerInvariant());
 
-            reviews[r] = new ReviewDto(revFaker.Name.FullName(), text, revRng.NextInt(1, 6));
+            reviews[reviewIndex] = new ReviewDto(reviewFaker.Name.FullName(), text, reviewRng.NextInt(1, 6));
         }
 
         return new MovieDto(index, title, actors, year, genre, likesCount, reviews, trailer);
     }
 
     private static TrailerRecipeDto BuildTrailerRecipe(
-        ulong seed, string locale, int page, int index,
-        string title, string genre, string leadActor, LocaleDataset dataset)
+        ulong seed,
+        string locale,
+        int page,
+        int index,
+        string title,
+        string leadActor,
+        LocaleDataset dataset)
     {
         var rng = new SplitMix64(SeedDerivation.Derive(seed, locale, page, index, "trailer"));
-        var clipCount = rng.NextInt(2, 4);
-        var clips = new TrailerClipDto[clipCount];
+        var clips = new TrailerClipDto[rng.NextInt(2, 4)];
 
-        for (var i = 0; i < clipCount; i++)
+        for (var clipIndex = 0; clipIndex < clips.Length; clipIndex++)
         {
-            clips[i] = new TrailerClipDto(
-                ClipId: $"clip_{rng.NextInt(1, 501):D3}", // связка с пулом нарезок/футажей
+            clips[clipIndex] = new TrailerClipDto(
+                ClipId: $"clip_{rng.NextInt(1, 501):D3}",
                 StartSec: Math.Round(rng.NextDouble() * 4.0, 2),
                 DurationSec: Math.Round(1.8 + rng.NextDouble() * 1.4, 2),
                 ZoomStart: Math.Round(1.0 + rng.NextDouble() * 0.15, 2),
                 ZoomEnd: Math.Round(1.15 + rng.NextDouble() * 0.25, 2),
                 PlaybackRate: Math.Round(0.85 + rng.NextDouble() * 0.35, 2),
                 ColorPreset: rng.NextInt(0, 6),
-                Transition: rng.NextInt(0, 4)
-            );
+                Transition: rng.NextInt(0, 4));
         }
 
         var promo = dataset.PromoLines[rng.NextInt(0, dataset.PromoLines.Length)];
@@ -80,23 +87,9 @@ public sealed class MovieGenerator(LocaleCatalog catalog)
             DurationSec: 7,
             Title: title,
             Subtitle: $"{promo} • {leadActor.ToUpperInvariant()}",
-            FreezeFrameSeed: SeedDerivation.Derive(seed, locale, page, index, "freeze"),
+            FreezeFrameSeed: SeedDerivation.Derive(seed, locale, page, index, "freeze").ToString(),
             AudioTrackId: $"audio_{rng.NextInt(1, 21):D2}",
             TitleAnimation: rng.NextInt(0, 4),
-            Clips: clips
-        );
+            Clips: clips);
     }
 }
-
-public sealed record ReviewDto(string Author, string Text, int Rating);
-public sealed record TrailerClipDto(
-    string ClipId, double StartSec, double DurationSec,
-    double ZoomStart, double ZoomEnd, double PlaybackRate,
-    int ColorPreset, int Transition);
-public sealed record TrailerRecipeDto(
-    int DurationSec, string Title, string Subtitle,
-    ulong FreezeFrameSeed, string AudioTrackId, int TitleAnimation,
-    TrailerClipDto[] Clips);
-public sealed record MovieDto(
-    int SequenceIndex, string Title, string[] Actors, int Year,
-    string Genre, int Likes, ReviewDto[] Reviews, TrailerRecipeDto Trailer);

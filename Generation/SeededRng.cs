@@ -16,7 +16,11 @@ namespace task6.Generation
         public static ulong ParseSeed(string? rawSeed)
         {
             if (string.IsNullOrWhiteSpace(rawSeed))
-                return RandomNumberGenerator.GetUInt64() & ((1UL << 56) - 1);
+            {
+                Span<byte> randomBytes = stackalloc byte[sizeof(ulong)];
+                RandomNumberGenerator.Fill(randomBytes);
+                return BitConverter.ToUInt64(randomBytes) & ((1UL << 56) - 1);
+            }
 
             if (ulong.TryParse(rawSeed, out var value))
                 return value;

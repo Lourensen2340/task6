@@ -1,6 +1,7 @@
 ﻿namespace task6.Mondels
 {
-    public class ReviewDto
-    {
-    }
+    public sealed record ReviewDto(
+    string Author,
+    string Text,
+    int Rating);
 }

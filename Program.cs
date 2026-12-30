@@ -1,4 +1,12 @@
+using Microsoft.EntityFrameworkCore;
+using task6.Data;
+
 var builder = WebApplication.CreateBuilder(args);
+
+var connectionString = builder.Configuration.GetConnectionString("PostgreSQL")
+    ?? throw new InvalidOperationException("Connection string 'PostgreSQL' is not configured.");
+
+builder.Services.AddDbContext<TrailerDbContext>(options => options.UseNpgsql(connectionString));
 
 // Add services to the container.
 builder.Services.AddRazorPages();

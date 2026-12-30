@@ -1,6 +1,11 @@
 ﻿namespace task6.Mondels
 {
-    public class TrailerRecipeDto
-    {
-    }
+    public sealed record TrailerRecipeDto(
+     int DurationSec,
+     string Title,
+     string Subtitle,
+     string FreezeFrameSeed,
+     string AudioTrackId,
+     int TitleAnimation,
+     TrailerClipDto[] Clips);
 }

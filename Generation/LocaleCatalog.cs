@@ -8,9 +8,12 @@ public sealed class LocaleCatalog(TrailerDbContext dbContext)
 {
     public LocaleDataset GetOrDefault(string localeCode)
     {
+        var normalizedCode = localeCode.Trim();
         var locale = dbContext.Locales
             .AsNoTracking()
-            .SingleOrDefault(item => item.Code == localeCode && item.IsEnabled);
+            .Where(item => item.IsEnabled)
+            .ToList()
+            .SingleOrDefault(item => string.Equals(item.Code, normalizedCode, StringComparison.OrdinalIgnoreCase));
 
         if (locale is null)
         {
@@ -22,12 +25,19 @@ public sealed class LocaleCatalog(TrailerDbContext dbContext)
             .Where(item => item.LocaleCode == locale.Code)
             .ToDictionary(item => item.Category, item => ReadItems(item.Items));
 
+        var titles = GetOptional(items, "titles");
+        var adjectives = titles.Length > 0 ? GetOptional(items, "title_adjectives") : GetRequired(items, "title_adjectives", locale.Code);
+        var nouns = titles.Length > 0 ? GetOptional(items, "title_nouns") : GetRequired(items, "title_nouns", locale.Code);
+        var suffixes = titles.Length > 0 ? GetOptional(items, "title_suffixes") : GetRequired(items, "title_suffixes", locale.Code);
+
         return new LocaleDataset(
+            locale.Code,
             locale.FakerLocale,
             GetRequired(items, "genres", locale.Code),
-            GetRequired(items, "title_adjectives", locale.Code),
-            GetRequired(items, "title_nouns", locale.Code),
-            GetRequired(items, "title_suffixes", locale.Code),
+            titles,
+            adjectives,
+            nouns,
+            suffixes,
             GetRequired(items, "review_templates", locale.Code),
             GetRequired(items, "promo_lines", locale.Code));
     }
@@ -56,11 +66,16 @@ public sealed class LocaleCatalog(TrailerDbContext dbContext)
 
         return values;
     }
+
+    private static string[] GetOptional(IReadOnlyDictionary<string, string[]> items, string category) =>
+        items.TryGetValue(category, out var values) ? values : [];
 }
 
 public sealed record LocaleDataset(
+    string Code,
     string FakerLocale,
     string[] Genres,
+    string[] Titles,
     string[] TitleAdjectives,
     string[] TitleNouns,
     string[] TitleSuffixes,

@@ -11,13 +11,14 @@ public sealed class IndexModel(TrailerDbContext dbContext, MovieGenerator movieG
 {
     private const int PageSize = 12;
 
-    public IReadOnlyList<string> Locales { get; private set; } = [];
+    public IReadOnlyList<LocaleOption> Locales { get; private set; } = [];
     public string SelectedLocale { get; private set; } = "";
     public string Seed { get; private set; } = "";
     public double LikesAverage { get; private set; } = 3;
     public double ReviewsAverage { get; private set; } = 2;
     public MoviesPageResponseDto? InitialPage { get; private set; }
     public string? SetupMessage { get; private set; }
+    public UiText Ui { get; private set; } = UiCatalog.Get("en-US");
 
     public async Task OnGetAsync(
         string? locale,
@@ -26,12 +27,16 @@ public sealed class IndexModel(TrailerDbContext dbContext, MovieGenerator movieG
         double reviewsAverage = 2,
         CancellationToken cancellationToken = default)
     {
-        Locales = await dbContext.Locales
+        var enabledLocales = await dbContext.Locales
             .AsNoTracking()
             .Where(item => item.IsEnabled)
             .OrderBy(item => item.Code)
             .Select(item => item.Code)
             .ToListAsync(cancellationToken);
+
+        Locales = enabledLocales
+            .Select(code => new LocaleOption(code, UiCatalog.DisplayName(code)))
+            .ToArray();
 
         Seed = string.IsNullOrWhiteSpace(seed)
             ? SeedDerivation.ParseSeed(null).ToString()
@@ -41,14 +46,19 @@ public sealed class IndexModel(TrailerDbContext dbContext, MovieGenerator movieG
 
         if (Locales.Count == 0)
         {
-            SetupMessage = "В базе данных нет включённых локалей. Добавьте локаль и словари генерации в таблицы locales и locale_dictionaries.";
+            Ui = UiCatalog.Get(locale);
+            ApplyUi();
+            SetupMessage = Ui.NoLocales;
             return;
         }
 
-        SelectedLocale = Locales.Contains(locale, StringComparer.OrdinalIgnoreCase)
-            ? Locales.First(item => string.Equals(item, locale, StringComparison.OrdinalIgnoreCase))
-            : Locales[0];
+        SelectedLocale = Locales.Any(item => string.Equals(item.Code, locale, StringComparison.OrdinalIgnoreCase))
+            ? Locales.First(item => string.Equals(item.Code, locale, StringComparison.OrdinalIgnoreCase)).Code
+            : Locales.FirstOrDefault(item => string.Equals(item.Code, "en-US", StringComparison.OrdinalIgnoreCase))?.Code
+              ?? Locales[0].Code;
 
+        Ui = UiCatalog.Get(SelectedLocale);
+        ApplyUi();
         InitialPage = GeneratePage(1, SelectedLocale, Seed, LikesAverage, ReviewsAverage);
     }
 
@@ -60,33 +70,44 @@ public sealed class IndexModel(TrailerDbContext dbContext, MovieGenerator movieG
         double reviewsAverage = 2,
         CancellationToken cancellationToken = default)
     {
+        var ui = UiCatalog.Get(locale);
+
         if (pageNumber < 1)
         {
-            return BadRequest(new { message = "Номер страницы должен быть больше нуля." });
+            return BadRequest(new { message = ui.InvalidPage });
         }
 
         if (!IsAverageValid(likesAverage) || !IsAverageValid(reviewsAverage))
         {
-            return BadRequest(new { message = "Среднее количество лайков и отзывов должно быть в диапазоне от 0 до 10." });
+            return BadRequest(new { message = ui.InvalidAverages });
         }
 
         if (string.IsNullOrWhiteSpace(seed))
         {
-            return BadRequest(new { message = "Укажите seed или запросите случайный." });
+            return BadRequest(new { message = ui.MissingSeed });
         }
 
-        var selectedLocale = await dbContext.Locales
+        var enabledLocales = await dbContext.Locales
             .AsNoTracking()
-            .Where(item => item.IsEnabled && item.Code == locale)
+            .Where(item => item.IsEnabled)
             .Select(item => item.Code)
-            .SingleOrDefaultAsync(cancellationToken);
+            .ToListAsync(cancellationToken);
+
+        var selectedLocale = enabledLocales
+            .FirstOrDefault(code => string.Equals(code, locale, StringComparison.OrdinalIgnoreCase));
 
         if (selectedLocale is null)
         {
-            return BadRequest(new { message = "Выбранная локаль отсутствует или отключена в базе данных." });
+            return BadRequest(new { message = ui.InvalidLocale });
         }
 
         return new JsonResult(GeneratePage(pageNumber, selectedLocale, seed.Trim(), likesAverage, reviewsAverage));
+    }
+
+    private void ApplyUi()
+    {
+        ViewData["Title"] = Ui.PageTitle;
+        ViewData["HtmlLang"] = Ui.HtmlLang;
     }
 
     private MoviesPageResponseDto GeneratePage(
@@ -108,3 +129,5 @@ public sealed class IndexModel(TrailerDbContext dbContext, MovieGenerator movieG
     private static bool IsAverageValid(double value) =>
         double.IsFinite(value) && value is >= 0 and <= 10;
 }
+
+public sealed record LocaleOption(string Code, string Name);

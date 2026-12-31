@@ -1,5 +1,7 @@
 ﻿(() => {
     const form = document.getElementById('generator-controls');
+    if (!form) return;
+
     const localeInput = document.getElementById('locale');
     const seedInput = document.getElementById('seed');
     const likesInput = document.getElementById('likes-average');
@@ -17,8 +19,13 @@
     const resultSummary = document.getElementById('result-summary');
     const endpoint = document.getElementById('movies-endpoint').dataset.url;
     const initialData = JSON.parse(document.getElementById('initial-movie-page').textContent || 'null');
+    const ui = JSON.parse(document.getElementById('ui-strings').textContent || '{}');
 
     const state = { page: 1, pageSize: 12, mode: 'table', loading: false, observer: null, controller: null };
+
+    function format(template, values) {
+        return String(template || '').replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
+    }
 
     function makeElement(tag, className, text) {
         const node = document.createElement(tag);
@@ -27,10 +34,29 @@
         return node;
     }
 
+    function currentQuery() {
+        return {
+            locale: localeInput.value,
+            seed: seedInput.value.trim(),
+            likesAverage: likesInput.value,
+            reviewsAverage: reviewsInput.value
+        };
+    }
+
+    function syncUrl() {
+        const url = new URL(window.location.href);
+        const query = currentQuery();
+        url.searchParams.set('locale', query.locale);
+        url.searchParams.set('seed', query.seed);
+        url.searchParams.set('likesAverage', query.likesAverage);
+        url.searchParams.set('reviewsAverage', query.reviewsAverage);
+        window.history.replaceState({}, '', url);
+    }
+
     function makeReviewList(reviews) {
         const list = makeElement('ul', 'review-list');
         if (reviews.length === 0) {
-            list.append(makeElement('li', 'review-item', 'No reviews for this generation setting.'));
+            list.append(makeElement('li', 'review-item', ui.noReviews));
             return list;
         }
         reviews.forEach(review => {
@@ -40,6 +66,27 @@
             list.append(item);
         });
         return list;
+    }
+
+    function youtubeVideoId(url) {
+        if (!url) return null;
+        try {
+            const parsed = new URL(url, window.location.origin);
+            const host = parsed.hostname.replace(/^www\./, '');
+            if (host === 'youtu.be') {
+                return parsed.pathname.split('/').filter(Boolean)[0] || null;
+            }
+            if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+                if (parsed.searchParams.get('v')) return parsed.searchParams.get('v');
+                const parts = parsed.pathname.split('/').filter(Boolean);
+                if (parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'v') {
+                    return parts[1] || null;
+                }
+            }
+        } catch {
+            return null;
+        }
+        return null;
     }
 
     function makeTrailer(movie) {
@@ -54,21 +101,32 @@
         stage.append(canvas);
 
         const mediaClips = trailer.clips.filter(clip => clip.sourceUrl);
-        const video = mediaClips.length ? document.createElement('video') : null;
+        const youtubeClips = mediaClips.filter(clip => youtubeVideoId(clip.sourceUrl));
+        const fileClips = mediaClips.filter(clip => !youtubeVideoId(clip.sourceUrl));
+        const video = fileClips.length && youtubeClips.length === 0 ? document.createElement('video') : null;
         if (video) {
             video.className = 'trailer-video';
-            video.preload = 'metadata';
+            video.preload = 'auto';
             video.playsInline = true;
-            video.setAttribute('aria-label', `Trailer footage for ${trailer.title}`);
+            video.controls = false;
+            video.setAttribute('playsinline', '');
+            video.setAttribute('aria-label', format(ui.trailerFootage, { title: trailer.title }));
             stage.append(video);
+            stage.classList.add('has-media');
+        }
+        if (youtubeClips.length) {
+            stage.classList.add('has-media', 'has-youtube');
         }
 
-        stage.append(makeElement('span', 'trailer-kicker', 'Trailer recipe · 07 sec'));
+        stage.append(makeElement('span', 'trailer-kicker', ui.trailerKicker));
         stage.append(makeElement('h3', 'trailer-title', trailer.title));
         stage.append(makeElement('p', 'trailer-subtitle', trailer.subtitle));
         const shots = makeElement('div', 'trailer-shots');
         trailer.clips.forEach((clip, index) => {
-            shots.append(makeElement('span', 'trailer-shot', `SHOT 0${index + 1} · ${clip.clipId}`));
+            shots.append(makeElement('span', 'trailer-shot', format(ui.shot, {
+                index: String(index + 1).padStart(2, '0'),
+                clipId: clip.clipId
+            })));
         });
         stage.append(shots);
 
@@ -118,7 +176,7 @@
         };
 
         const actions = makeElement('div', 'trailer-actions');
-        const play = makeElement('button', 'play-button', '▶ Play preview');
+        const play = makeElement('button', 'play-button', `▶ ${ui.playPreview}`);
         play.type = 'button';
         play.addEventListener('click', () => {
             stage.classList.remove('is-playing');
@@ -127,6 +185,21 @@
             cancelAnimationFrame(animationFrame);
             animationStart = null;
             animationFrame = requestAnimationFrame(drawFrame);
+
+            if (youtubeClips.length) {
+                const clip = youtubeClips[0];
+                const videoId = youtubeVideoId(clip.sourceUrl);
+                stage.querySelector('.trailer-youtube')?.remove();
+                const iframe = document.createElement('iframe');
+                iframe.className = 'trailer-youtube';
+                iframe.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1`;
+                iframe.title = format(ui.trailerFootage, { title: trailer.title });
+                iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+                iframe.allowFullscreen = true;
+                iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+                stage.append(iframe);
+                return;
+            }
 
             if (!video) {
                 window.setTimeout(() => {
@@ -152,30 +225,45 @@
                 currentClip = index;
                 advancing = false;
                 const clip = mediaClips[index];
-                video.onloadedmetadata = () => {
+                let shotStart = 0;
+                const startPlayback = () => {
                     if (index !== currentClip) return;
-                    const start = Math.min(clip.startSec, Math.max(0, video.duration - 0.1));
-                    video.currentTime = start;
                     video.playbackRate = clip.playbackRate;
                     video.style.setProperty('--shot-zoom', String(clip.zoomEnd));
                     video.style.filter = `saturate(${0.75 + clip.colorPreset * 0.12}) hue-rotate(${clip.colorPreset * 9}deg)`;
                     video.play().catch(() => {
-                        statusMessage.textContent = `Could not play trailer clip ${clip.clipId}. Check its storage_path and browser media format.`;
+                        statusMessage.textContent = format(ui.clipPlayFailed, { clipId: clip.clipId });
                         statusMessage.classList.add('error');
                         finish();
                     });
+                };
+                const prepareAndPlay = () => {
+                    if (index !== currentClip) return;
+                    const maxStart = Math.max(0, (video.duration || 0) - clip.durationSec - 0.05);
+                    shotStart = Math.min(clip.startSec, maxStart);
+                    const afterSeek = () => {
+                        video.onseeked = null;
+                        startPlayback();
+                    };
+                    if (Math.abs((video.currentTime || 0) - shotStart) > 0.05) {
+                        video.onseeked = afterSeek;
+                        video.currentTime = shotStart;
+                    } else {
+                        startPlayback();
+                    }
                 };
                 const advance = () => {
                     if (advancing || index !== currentClip) return;
                     advancing = true;
                     playClip(index + 1);
                 };
+                video.onloadedmetadata = prepareAndPlay;
                 video.ontimeupdate = () => {
-                    if (video.currentTime >= clip.startSec + clip.durationSec) advance();
+                    if (video.currentTime >= shotStart + clip.durationSec) advance();
                 };
                 video.onended = advance;
                 video.onerror = () => {
-                    statusMessage.textContent = `Could not load trailer clip ${clip.clipId}. Check its storage_path and browser media format.`;
+                    statusMessage.textContent = format(ui.clipLoadFailed, { clipId: clip.clipId });
                     statusMessage.classList.add('error');
                     finish();
                 };
@@ -184,12 +272,15 @@
             };
 
             if (audio) audio.play().catch(() => {
-                statusMessage.textContent = `Could not play audio track ${trailer.audioTrackId}. Check its storage_path and browser media format.`;
+                statusMessage.textContent = format(ui.audioPlayFailed, { trackId: trailer.audioTrackId });
                 statusMessage.classList.add('error');
             });
             playClip(0);
         });
-        actions.append(play, makeElement('span', '', `${trailer.clips.length} generated shots · ${trailer.audioTrackId}`));
+        actions.append(play, makeElement('span', '', format(ui.generatedShots, {
+            count: trailer.clips.length,
+            trackId: trailer.audioTrackId
+        })));
         preview.append(stage, actions);
         drawFrame(0);
         return preview;
@@ -198,21 +289,21 @@
     function makeDetails(movie) {
         const details = makeElement('div', 'movie-details');
         const reviewsBlock = makeElement('section', 'detail-block');
-        reviewsBlock.append(makeElement('h3', 'detail-label', 'Audience response'));
-        reviewsBlock.append(makeElement('p', 'likes-count', `♥  ${movie.likes} likes`));
+        reviewsBlock.append(makeElement('h3', 'detail-label', ui.audienceResponse));
+        reviewsBlock.append(makeElement('p', 'likes-count', format(ui.likesCount, { count: movie.likes })));
         reviewsBlock.append(makeReviewList(movie.reviews));
 
         const trailerBlock = makeElement('section', 'detail-block');
-        trailerBlock.append(makeElement('h3', 'detail-label', 'Trailer recipe'));
+        trailerBlock.append(makeElement('h3', 'detail-label', ui.trailerRecipe));
         trailerBlock.append(makeTrailer(movie));
         details.append(reviewsBlock, trailerBlock);
         return details;
     }
 
-    function toggleDetails(button, panel, wrapper = panel) {
+    function toggleDetails(button, panel, openLabel, closeLabel, wrapper = panel) {
         const isExpanded = button.getAttribute('aria-expanded') === 'true';
         button.setAttribute('aria-expanded', String(!isExpanded));
-        button.textContent = isExpanded ? 'Details +' : 'Close −';
+        button.textContent = isExpanded ? openLabel : closeLabel;
         panel.hidden = isExpanded;
         wrapper.hidden = isExpanded;
     }
@@ -227,7 +318,7 @@
         const year = makeElement('td', '', String(movie.year));
         const genre = makeElement('td', '', movie.genre);
         const detailsCell = makeElement('td', 'details-column');
-        const button = makeElement('button', 'detail-button', 'Details +');
+        const button = makeElement('button', 'detail-button', ui.detailsOpen);
         button.type = 'button';
         button.setAttribute('aria-expanded', 'false');
         detailsCell.append(button);
@@ -241,26 +332,26 @@
         detailCell.append(details);
         detailRow.append(detailCell);
         detailRow.hidden = true;
-        button.addEventListener('click', () => toggleDetails(button, details, detailRow));
+        button.addEventListener('click', () => toggleDetails(button, details, ui.detailsOpen, ui.detailsClose, detailRow));
         return [row, detailRow];
     }
 
     function makeGalleryCard(movie) {
         const card = makeElement('article', 'movie-card');
         const art = makeElement('div', 'card-art');
-        art.append(makeElement('span', 'card-index', `FILM ${String(movie.sequenceIndex).padStart(3, '0')}`));
+        art.append(makeElement('span', 'card-index', format(ui.filmIndex, { index: String(movie.sequenceIndex).padStart(3, '0') })));
         art.append(makeElement('h3', 'card-art-title', movie.title));
         art.append(makeElement('span', 'card-year', String(movie.year)));
         const body = makeElement('div', 'card-body');
         body.append(makeElement('span', 'card-genre', movie.genre));
         body.append(makeElement('p', 'card-actors', movie.actors.join(' · ')));
-        const button = makeElement('button', 'card-detail-button', 'Reviews & trailer +');
+        const button = makeElement('button', 'card-detail-button', ui.reviewsTrailer);
         button.type = 'button';
         button.setAttribute('aria-expanded', 'false');
         const details = makeDetails(movie);
         details.classList.add('card-details');
         details.hidden = true;
-        button.addEventListener('click', () => toggleDetails(button, details));
+        button.addEventListener('click', () => toggleDetails(button, details, ui.reviewsTrailer, ui.detailsClose));
         body.append(button, details);
         card.append(art, body);
         return card;
@@ -278,11 +369,12 @@
         });
         state.page = data.page;
         state.pageSize = data.pageSize;
-        pageLabel.textContent = `Page ${data.page}`;
+        pageLabel.textContent = format(ui.page, { page: data.page });
         previousButton.disabled = data.page <= 1;
-        resultSummary.textContent = `${data.items.length} films · seed ${data.seed}`;
+        resultSummary.textContent = format(ui.filmsSeed, { count: data.items.length, seed: data.seed });
         statusMessage.textContent = '';
         statusMessage.classList.remove('error');
+        syncUrl();
     }
 
     async function loadPage(page, append = false) {
@@ -291,14 +383,11 @@
         const controller = new AbortController();
         state.controller = controller;
         state.loading = true;
-        statusMessage.textContent = 'Generating films on the server…';
+        statusMessage.textContent = ui.generating;
         statusMessage.classList.remove('error');
         const query = new URLSearchParams({
             pageNumber: String(page),
-            locale: localeInput.value,
-            seed: seedInput.value.trim(),
-            likesAverage: likesInput.value,
-            reviewsAverage: reviewsInput.value
+            ...currentQuery()
         });
         try {
             const response = await fetch(`${endpoint}&${query.toString()}`, {
@@ -306,11 +395,11 @@
                 signal: controller.signal
             });
             const data = await response.json();
-            if (!response.ok) throw new Error(data.message || 'Could not generate this page.');
+            if (!response.ok) throw new Error(data.message || ui.generateFailed);
             renderPage(data, append);
         } catch (error) {
             if (error.name !== 'AbortError') {
-                statusMessage.textContent = error.message || 'The server could not generate films.';
+                statusMessage.textContent = error.message || ui.serverFailed;
                 statusMessage.classList.add('error');
             }
         } finally {
@@ -328,11 +417,22 @@
         loadPage(1);
     }
 
+    function switchLocale() {
+        const url = new URL(window.location.pathname, window.location.origin);
+        const query = currentQuery();
+        url.searchParams.set('locale', query.locale);
+        url.searchParams.set('seed', query.seed);
+        url.searchParams.set('likesAverage', query.likesAverage);
+        url.searchParams.set('reviewsAverage', query.reviewsAverage);
+        window.location.assign(url);
+    }
+
     form.addEventListener('submit', event => {
         event.preventDefault();
         resetAndGenerate();
     });
-    [localeInput, likesInput, reviewsInput].forEach(input => input.addEventListener('change', resetAndGenerate));
+    localeInput.addEventListener('change', switchLocale);
+    [likesInput, reviewsInput].forEach(input => input.addEventListener('change', resetAndGenerate));
     seedInput.addEventListener('change', resetAndGenerate);
     randomSeedButton.addEventListener('click', () => {
         const bytes = new Uint32Array(2);
@@ -378,7 +478,7 @@
     if (initialData) {
         renderPage(initialData);
     } else if (document.querySelector('.setup-notice')) {
-        resultSummary.textContent = 'Database setup required';
-        statusMessage.textContent = 'Generation starts as soon as an enabled locale and its dictionaries are available.';
+        resultSummary.textContent = ui.setupRequired;
+        statusMessage.textContent = ui.setupHint;
     }
 })();

@@ -2,53 +2,54 @@
 @model IndexModel
 @using System.Text.Json
 @{
-    ViewData["Title"] = "Movie studio";
+    ViewData["Title"] = Model.Ui.PageTitle;
+    ViewData["HtmlLang"] = Model.Ui.HtmlLang;
 }
 
 <div class="studio-shell">
     <header class="studio-heading">
         <div>
-            <p class="eyebrow">SEED-DRIVEN CINEMA</p>
-            <h1>Movie generator</h1>
-            <p class="studio-intro">Explore an endless catalogue of original films and trailer recipes.</p>
+            <p class="eyebrow">@Model.Ui.Eyebrow</p>
+            <h1>@Model.Ui.Heading</h1>
+            <p class="studio-intro">@Model.Ui.Intro</p>
         </div>
-        <div class="live-badge"><span></span> SERVER GENERATED</div>
+        <div class="live-badge"><span></span> @Model.Ui.LiveBadge</div>
     </header>
 
     <form id="generator-controls" class="control-bar" autocomplete="off">
         <label class="control-field locale-field">
-            <span>Language / region</span>
+            <span>@Model.Ui.LanguageRegion</span>
             <select id="locale" class="form-select" @(Model.Locales.Count == 0 ? "disabled" : null)>
                 @foreach (var locale in Model.Locales)
                 {
-                    <option value="@locale" selected="@(locale == Model.SelectedLocale)">@locale</option>
+                    <option value="@locale.Code" selected="@(locale.Code == Model.SelectedLocale)">@locale.Name</option>
                 }
             </select>
         </label>
         <label class="control-field seed-field">
-            <span>Seed <small>repeatable</small></span>
-            <input id="seed" class="form-control" type="text" inputmode="text" value="@Model.Seed" aria-label="Generation seed" />
+            <span>@Model.Ui.Seed <small>@Model.Ui.SeedHint</small></span>
+            <input id="seed" class="form-control" type="text" inputmode="text" value="@Model.Seed" aria-label="@Model.Ui.Seed" />
         </label>
-        <button id="random-seed" class="icon-button" type="button" title="Generate a random seed" aria-label="Generate a random seed">↻</button>
+        <button id="random-seed" class="icon-button" type="button" title="@Model.Ui.RandomSeed" aria-label="@Model.Ui.RandomSeed">↻</button>
         <label class="control-field average-field">
-            <span>Likes / film</span>
+            <span>@Model.Ui.LikesPerFilm</span>
             <input id="likes-average" class="form-control" type="number" min="0" max="10" step="0.1" value="@Model.LikesAverage.ToString(System.Globalization.CultureInfo.InvariantCulture)" />
         </label>
         <label class="control-field average-field">
-            <span>Reviews / film</span>
+            <span>@Model.Ui.ReviewsPerFilm</span>
             <input id="reviews-average" class="form-control" type="number" min="0" max="10" step="0.1" value="@Model.ReviewsAverage.ToString(System.Globalization.CultureInfo.InvariantCulture)" />
         </label>
-        <button class="generate-button" type="submit" @(Model.Locales.Count == 0 ? "disabled" : null)><span>↗</span> Generate</button>
+        <button class="generate-button" type="submit" @(Model.Locales.Count == 0 ? "disabled" : null)><span>↗</span> @Model.Ui.Generate</button>
     </form>
 
     <div class="workspace-toolbar">
         <div class="result-heading">
             <span class="section-mark">01</span>
-            <div><h2>Your collection</h2><p id="result-summary" aria-live="polite">Ready when you are</p></div>
+            <div><h2>@Model.Ui.Collection</h2><p id="result-summary" aria-live="polite">@Model.Ui.Ready</p></div>
         </div>
-        <div class="view-switch" role="group" aria-label="Display mode">
-            <button type="button" class="view-button active" data-view="table" aria-pressed="true"><span>▤</span> Table</button>
-            <button type="button" class="view-button" data-view="gallery" aria-pressed="false"><span>▦</span> Gallery</button>
+        <div class="view-switch" role="group" aria-label="@Model.Ui.DisplayMode">
+            <button type="button" class="view-button active" data-view="table" aria-pressed="true"><span>▤</span> @Model.Ui.Table</button>
+            <button type="button" class="view-button" data-view="gallery" aria-pressed="false"><span>▦</span> @Model.Ui.Gallery</button>
         </div>
     </div>
 
@@ -58,25 +59,25 @@
     }
     <div id="status-message" class="status-message" role="status" aria-live="polite"></div>
 
-    <section id="table-view" class="table-panel" aria-label="Movies table">
+    <section id="table-view" class="table-panel" aria-label="@Model.Ui.MoviesTable">
         <div class="table-scroll">
             <table class="movie-table">
-                <thead><tr><th class="index-column">#</th><th>Title</th><th>Cast</th><th>Year</th><th>Genre</th><th class="details-column">Details</th></tr></thead>
+                <thead><tr><th class="index-column">#</th><th>@Model.Ui.Title</th><th>@Model.Ui.Cast</th><th>@Model.Ui.Year</th><th>@Model.Ui.Genre</th><th class="details-column">@Model.Ui.Details</th></tr></thead>
                 <tbody id="movie-rows"></tbody>
             </table>
         </div>
-        <nav class="pagination" aria-label="Movie pages">
-            <span id="page-label">Page 1</span>
-            <div><button id="previous-page" class="page-button" type="button" disabled>← Previous</button><button id="next-page" class="page-button page-next" type="button">Next page →</button></div>
+        <nav class="pagination" aria-label="@Model.Ui.MoviePages">
+            <span id="page-label">@Model.Ui.Page.Replace("{page}", "1")</span>
+            <div><button id="previous-page" class="page-button" type="button" disabled>← @Model.Ui.Previous</button><button id="next-page" class="page-button page-next" type="button">@Model.Ui.NextPage →</button></div>
         </nav>
     </section>
 
-    <section id="gallery-view" class="gallery-panel" aria-label="Movies gallery" hidden>
+    <section id="gallery-view" class="gallery-panel" aria-label="@Model.Ui.MoviesGallery" hidden>
         <div id="movie-gallery" class="movie-gallery"></div>
-        <div id="gallery-sentinel" class="gallery-sentinel"><span class="loading-dot"></span> Scroll for more films</div>
+        <div id="gallery-sentinel" class="gallery-sentinel"><span class="loading-dot"></span> @Model.Ui.ScrollMore</div>
     </section>
 </div>
 
 <script id="initial-movie-page" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.InitialPage, JsonSerializerOptions.Web))</script>
+<script id="ui-strings" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.Ui, JsonSerializerOptions.Web))</script>
 <div id="movies-endpoint" data-url="@Url.Page("/Index", "Movies")" hidden></div>
-<script src="~/js/site.js" asp-append-version="true"></script>
